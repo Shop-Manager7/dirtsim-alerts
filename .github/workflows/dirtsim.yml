@@ -1,5 +1,5 @@
 # Use a dedicated repository with an unrestricted default branch.
-# Add DISCORD_WEBHOOK and DISCORD_USER_IDS (comma-separated) as Actions secrets before enabling.
+# Add DISCORD and DISCORD_USER (comma-separated) as Actions secrets before enabling.
 name: DIRTSIM openings
 on:
   schedule:
@@ -20,8 +20,8 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
       - name: Check beta status and notify once per opening
         env:
-          HOOK: ${{ secrets.DISCORD_WEBHOOK }}
-          USER_ID: ${{ secrets.DISCORD_USER_IDS || secrets.DISCORD_USER_ID }}
+          HOOK: ${{ secrets.DISCORD || secrets.DISCORD_WEBHOOK }}
+          USER_ID: ${{ secrets.DISCORD_USER || secrets.DISCORD_USER_IDS || secrets.DISCORD_USER_ID }}
         run: |
           if [[ -z "$HOOK" || -z "$USER_ID" ]]; then
             echo "Waiting for Discord secrets"
