@@ -1,0 +1,40 @@
+name: One-time Discord check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/discord-check-once.yml']
+permissions: {}
+jobs:
+  test:
+    if: github.event.head_commit.message == 'Send one DIRTSIM test 6712' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Discord delivery
+        env:
+          HOOK: ${{ secrets.DISCORD || secrets.DISCORD_WEBHOOK }}
+          USER_ID: ${{ secrets.DISCORD_USER || secrets.DISCORD_USER_IDS || secrets.DISCORD_USER_ID }}
+        run: |
+          if [[ -z "$HOOK" || -z "$USER_ID" ]]; then
+            echo "Waiting for Discord secrets"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import re, os, json, html, pathlib, urllib.request as web
+          hook, uid = os.environ['HOOK'], os.environ['USER_ID']
+          hook = hook.strip()
+          agent = {'User-Agent':'DiscordBot (https://github.com/Shop-Manager7/dirtsim-alerts, 1.0)'}
+          ids = list(dict.fromkeys(re.split(r'[,\s]+', uid.strip(' ,\r\n\t'))))
+          mentions = ' '.join(f'<@{i}>' for i in ids)
+          if not re.fullmatch(r'https://discord\.com/api/webhooks/\d+/[\w.-]+', hook) or len(mentions)>1800 or not all(re.fullmatch(r'[0-9]{16,21}',i) for i in ids):
+              raise SystemExit('Check both Discord secrets.')
+          if ids:
+              msg = f'🏁 **DIRTSIM ALERT TEST** — Test only, no beta drop announced.\n{mentions}\nJust a reminder from Dylan: “I’m the GOAT.” 🐐'
+              data = json.dumps({'content':msg,'allowed_mentions':{'parse':[],'users':ids}}).encode()
+              try:
+                  with web.urlopen(web.Request(hook+'?wait=true',data,{**agent,'Content-Type':'application/json'}),timeout=20) as result:
+                      if not json.load(result).get('id'):
+                          raise ValueError()
+              except Exception:
+                  raise SystemExit('Discord delivery unconfirmed. Check the webhook.') from None
+              print('Discord confirmed test message')
+          PY
