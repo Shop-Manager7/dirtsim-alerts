@@ -1,5 +1,5 @@
 # Use a dedicated repository with an unrestricted default branch.
-# Add DISCORD_WEBHOOK and DISCORD_USER_ID as Actions secrets before enabling.
+# Add DISCORD_WEBHOOK and DISCORD_USER_IDS (comma-separated) as Actions secrets before enabling.
 name: DIRTSIM openings
 on:
   schedule:
@@ -21,11 +21,11 @@ jobs:
       - name: Check beta status and notify once per opening
         env:
           HOOK: ${{ secrets.DISCORD_WEBHOOK }}
-          USER_ID: ${{ secrets.DISCORD_USER_ID }}
+          USER_ID: ${{ secrets.DISCORD_USER_IDS || secrets.DISCORD_USER_ID }}
         run: |
           if [[ -z "$HOOK" || -z "$USER_ID" ]]; then
             echo "Waiting for Discord secrets"
-            exit 0
+            exit 1
           fi
           python3 - <<'PY'
           import re, os, json, html, pathlib, urllib.request as web
@@ -37,8 +37,17 @@ jobs:
                   raise SystemExit('Unknown or conflicting beta banner. Check the homepage.')
               return 0 if hits[0]=='sold out' else int(hits[0].split()[0])
           hook, uid = os.environ['HOOK'], os.environ['USER_ID']
-          if not re.fullmatch(r'https://discord\.com/api/webhooks/\d+/[\w.-]+', hook) or not re.fullmatch(r'\d{16,21}',uid):
+          ids = list(dict.fromkeys(re.split(r'[,\s]+', uid.strip(' ,\r\n\t'))))
+          mentions = ' '.join(f'<@{i}>' for i in ids)
+          if not re.fullmatch(r'https://discord\.com/api/webhooks/\d+/[\w.-]+', hook) or len(mentions)>1800 or not all(re.fullmatch(r'[0-9]{16,21}',i) for i in ids):
               raise SystemExit('Check both Discord secrets.')
+          if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+              try:
+                  with web.urlopen(hook, timeout=15) as check:
+                      if not json.load(check).get('id'): raise ValueError()
+              except Exception:
+                  raise SystemExit('Webhook validation failed.') from None
+              print('Webhook verified and recipient format valid')
           with web.urlopen(web.Request('https://dirtsimracing.com/', headers={'Cache-Control':'no-cache'}), timeout=25) as response:
               spots = status(response.read().decode('utf-8','replace'))
           print('Beta spots:',spots)
@@ -48,8 +57,8 @@ jobs:
           if previous == current:
               raise SystemExit(0)
           if spots:
-              msg = f'<@{uid}> DIRTSIM Early Access Beta just showed {spots} open spot(s)! https://dirtsimracing.com/component/dirtsimpass?view=join'
-              data = json.dumps({'content':msg,'allowed_mentions':{'parse':[],'users':[uid]}}).encode()
+              msg = f'{mentions} DIRTSIM Early Access Beta just showed {spots} open spot(s)! https://dirtsimracing.com/component/dirtsimpass?view=join'
+              data = json.dumps({'content':msg,'allowed_mentions':{'parse':[],'users':ids}}).encode()
               try:
                   with web.urlopen(web.Request(hook+'?wait=true',data,{'Content-Type':'application/json'}),timeout=20) as result:
                       if not json.load(result).get('id'):
