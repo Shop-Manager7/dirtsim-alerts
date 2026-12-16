@@ -37,18 +37,20 @@ jobs:
                   raise SystemExit('Unknown or conflicting beta banner. Check the homepage.')
               return 0 if hits[0]=='sold out' else int(hits[0].split()[0])
           hook, uid = os.environ['HOOK'], os.environ['USER_ID']
+          hook = hook.strip()
+          agent = {'User-Agent':'DiscordBot (https://github.com/Shop-Manager7/dirtsim-alerts, 1.0)'}
           ids = list(dict.fromkeys(re.split(r'[,\s]+', uid.strip(' ,\r\n\t'))))
           mentions = ' '.join(f'<@{i}>' for i in ids)
           if not re.fullmatch(r'https://discord\.com/api/webhooks/\d+/[\w.-]+', hook) or len(mentions)>1800 or not all(re.fullmatch(r'[0-9]{16,21}',i) for i in ids):
               raise SystemExit('Check both Discord secrets.')
           if os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch':
               try:
-                  with web.urlopen(hook, timeout=15) as check:
+                  with web.urlopen(web.Request(hook,headers=agent), timeout=15) as check:
                       if not json.load(check).get('id'): raise ValueError()
-              except Exception:
-                  raise SystemExit('Webhook validation failed.') from None
+              except Exception as exc:
+                  raise SystemExit('Webhook validation failed: '+str(getattr(exc,'code',type(exc).__name__))) from None
               print('Webhook verified and recipient format valid')
-          with web.urlopen(web.Request('https://dirtsimracing.com/', headers={'Cache-Control':'no-cache'}), timeout=25) as response:
+          with web.urlopen(web.Request('https://dirtsimracing.com/', headers={**agent,'Cache-Control':'no-cache'}), timeout=25) as response:
               spots = status(response.read().decode('utf-8','replace'))
           print('Beta spots:',spots)
           state = pathlib.Path('.dirtsim-state')
@@ -60,7 +62,7 @@ jobs:
               msg = f'{mentions} DIRTSIM Early Access Beta just showed {spots} open spot(s)! https://dirtsimracing.com/component/dirtsimpass?view=join'
               data = json.dumps({'content':msg,'allowed_mentions':{'parse':[],'users':ids}}).encode()
               try:
-                  with web.urlopen(web.Request(hook+'?wait=true',data,{'Content-Type':'application/json'}),timeout=20) as result:
+                  with web.urlopen(web.Request(hook+'?wait=true',data,{**agent,'Content-Type':'application/json'}),timeout=20) as result:
                       if not json.load(result).get('id'):
                           raise ValueError()
               except Exception:
