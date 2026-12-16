@@ -1,0 +1,66 @@
+# Use a dedicated repository with an unrestricted default branch.
+# Add DISCORD_WEBHOOK and DISCORD_USER_ID as Actions secrets before enabling.
+name: DIRTSIM openings
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: dirtsim
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Check beta status and notify once per opening
+        env:
+          HOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          USER_ID: ${{ secrets.DISCORD_USER_ID }}
+        run: |
+          if [[ -z "$HOOK" || -z "$USER_ID" ]]; then
+            echo "Waiting for Discord secrets"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import re, os, json, html, pathlib, urllib.request as web
+          def status(page):
+              page = re.sub(r'(?is)<!--.*?-->|<(script|style)\b[^>]*>.*?</\1>', ' ', page)
+              text = ' '.join(html.unescape(re.sub('<[^>]+>', ' ', page)).lower().split())
+              hits = re.findall(r'early access beta\s*:\s*(sold out|\d+ spots? open)\b', text)
+              if len(set(hits)) != 1:
+                  raise SystemExit('Unknown or conflicting beta banner. Check the homepage.')
+              return 0 if hits[0]=='sold out' else int(hits[0].split()[0])
+          hook, uid = os.environ['HOOK'], os.environ['USER_ID']
+          if not re.fullmatch(r'https://discord\.com/api/webhooks/\d+/[\w.-]+', hook) or not re.fullmatch(r'\d{16,21}',uid):
+              raise SystemExit('Check both Discord secrets.')
+          with web.urlopen(web.Request('https://dirtsimracing.com/', headers={'Cache-Control':'no-cache'}), timeout=25) as response:
+              spots = status(response.read().decode('utf-8','replace'))
+          print('Beta spots:',spots)
+          state = pathlib.Path('.dirtsim-state')
+          previous = state.read_text().strip() if state.exists() else 'closed'
+          current = 'open' if spots else 'closed'
+          if previous == current:
+              raise SystemExit(0)
+          if spots:
+              msg = f'<@{uid}> DIRTSIM Early Access Beta just showed {spots} open spot(s)! https://dirtsimracing.com/component/dirtsimpass?view=join'
+              data = json.dumps({'content':msg,'allowed_mentions':{'parse':[],'users':[uid]}}).encode()
+              try:
+                  with web.urlopen(web.Request(hook+'?wait=true',data,{'Content-Type':'application/json'}),timeout=20) as result:
+                      if not json.load(result).get('id'):
+                          raise ValueError()
+              except Exception:
+                  raise SystemExit('Discord delivery unconfirmed. Check the webhook.') from None
+          state.write_text(current+'\n')
+          PY
+          if [[ ! -f .dirtsim-state ]]; then exit 0; fi
+          git add .dirtsim-state
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -m "Record DIRTSIM availability"
+            git push
+          fi
